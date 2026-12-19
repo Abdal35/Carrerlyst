@@ -1,0 +1,51 @@
+name: Carrerlyst 2.3 release
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and extract approved source
+        run: |
+          python - <<'PY'
+          from pathlib import Path, PurePosixPath
+          import hashlib,zipfile
+          archive=Path('carrerlyst-v23-release.zip')
+          assert hashlib.sha256(archive.read_bytes()).hexdigest()=='175be8e37c8305d37b7b3781afb734ab3cbcb7e0b90804bdb51c8c0899a1179f'
+          with zipfile.ZipFile(archive) as z:
+              assert z.testzip() is None
+              for f in z.infolist():
+                  parts=PurePosixPath(f.filename).parts
+                  assert parts[0]=='Carrerlyst_v2' and '..' not in parts
+                  dest=Path(*parts[1:])
+                  if f.is_dir() or str(dest) in ('render.yaml','render.postgres.free.yaml','build.sh'): continue
+                  assert parts[1] in ('backend','frontend','tests','README.md','.env.example','.gitignore','requirements.txt','render.production.yaml')
+                  dest.parent.mkdir(parents=True,exist_ok=True)
+                  dest.write_bytes(z.read(f))
+          PY
+      - name: Test Django and services
+        env:
+          DEBUG: '1'
+          SECRET_KEY: ci-test-only
+        run: |
+          pip install -r requirements.txt
+          PYTHONPATH=backend python -m unittest discover -s tests -v
+          cd backend
+          python manage.py check
+          python manage.py makemigrations --check --dry-run
+          python manage.py test careers
+      - name: Compile React
+        run: |
+          cd frontend
+          npm install --no-audit --no-fund
+          npm run build
+      - name: Publish verified source
+        run: |
+          cp carrerlyst-v23-release.zip carrerlyst-source.zip
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add frontend/src backend/careers tests README.md .env.example render.production.yaml carrerlyst-source.zip
+          git commit -m 'Add CV profile import, job lifecycle, LinkedIn and Indeed aggregation and detailed job browsing'
+          git push origin HEAD:main
