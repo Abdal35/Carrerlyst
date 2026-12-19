@@ -1,0 +1,60 @@
+name: Import complete source tree
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Extract and verify project files
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZipFile
+          import os
+          archive = Path('carrerlyst-source.zip')
+          extracted = []
+          with ZipFile(archive) as z:
+              assert z.testzip() is None, 'Corrupt archive'
+              for entry in z.infolist():
+                  path = PurePosixPath(entry.filename)
+                  if entry.is_dir():
+                      continue
+                  assert not path.is_absolute() and '..' not in path.parts
+                  if path.parts[0] in ('backend', 'frontend', 'tests') or str(path) in ('.env.example', 'requirements.txt', 'build.sh'):
+                      target = Path(str(path))
+                  elif str(path) == 'render.yaml':
+                      target = Path('render.postgres.free.yaml')
+                  else:
+                      continue
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  original = z.read(entry)
+                  target.write_bytes(original)
+                  assert target.read_bytes() == original
+                  extracted.append(str(target))
+          os.chmod('build.sh', 0o755)
+          assert Path('backend/manage.py').is_file()
+          assert Path('frontend/src/App.jsx').is_file()
+          assert Path('tests/test_core.py').is_file()
+          assert len(extracted) == 46, f'Unexpected file count: {len(extracted)}'
+          readme = Path('README.md')
+          text = readme.read_text()
+          text = text.replace('The default free Blueprint provisions a Python web service and PostgreSQL.', 'The default free Blueprint provisions a Python web service with temporary SQLite. The alternative render.postgres.free.yaml provisions a free PostgreSQL database if the workspace has capacity.')
+          text = text.replace('Remove the password environment variable after successful creation.', 'For persistent databases, remove both bootstrap environment variables after successful creation. On temporary SQLite, keep them private while testing if you need the admin recreated after data loss.')
+          text = text.replace('The initial GitHub upload contains \x60carrerlyst-source.zip\x60 with the full editable frontend, backend, migrations and tests. Unzip it to access the source tree locally. The root build script extracts this bundle and runs the normal application build automatically on Render.', 'All editable source is now committed directly in frontend/, backend/ and tests/. The original source ZIP is retained as a downloadable archive. The root build script runs the normal application build on Render.')
+          readme.write_text(text)
+          print(f'Validated {len(extracted)} extracted source files')
+          PY
+          git add backend frontend tests .env.example requirements.txt build.sh render.postgres.free.yaml README.md
+          git diff --cached --stat
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --cached --quiet; then
+            git commit -m "Import complete React and Django source tree"
+            git push origin HEAD:main
+          fi
