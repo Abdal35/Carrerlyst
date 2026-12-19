@@ -4,11 +4,12 @@ from urllib.request import Request,urlopen
 from urllib.parse import urlencode,quote,urlsplit
 from urllib.error import HTTPError
 from .matching import clean,skills,fingerprint
-def http(url,params=None,data=None,key=None,timeout=9):
+def http(url,params=None,data=None,key=None,timeout=9,headers_extra=None):
     if params: url+="?"+urlencode(params)
     headers={"Accept":"application/json","User-Agent":"Carrerlyst/2.0 (job search application)"}
     if data is not None: headers["Content-Type"]="application/json"
     if key: headers["Authorization"]="Bearer "+key
+    if headers_extra: headers.update(headers_extra)
     with urlopen(Request(url,data=json.dumps(data).encode() if data is not None else None,headers=headers),timeout=timeout) as resp:
         b=resp.read(12*1024*1024+1)
         if len(b)>12*1024*1024: raise ValueError("Response too large")
@@ -80,6 +81,9 @@ def fetch(c,p):
                 records.extend(more.get("data",[]))
             except Exception: pass
         out=[row(source,x.get("title"),x.get("company_name"),x.get("location"),x.get("url"),x.get("description"),"Remote" if x.get("remote") else "",", ".join(x.get("job_types",[])),x.get("created_at"),raw=x) for x in records]
+    elif provider=="jsearch":
+        from .jsearch import fetch_jsearch
+        out=fetch_jsearch(c,p,http,row,safe_url,clean,skills)
     elif provider=="jooble":
         if not key: raise ValueError("API key not configured")
         data=http("https://jooble.org/api/"+quote(key,safe=""),data={"keywords":role or tag,"location":loc or "Remote","page":"1","ResultOnPage":70})

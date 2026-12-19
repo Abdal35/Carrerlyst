@@ -30,3 +30,19 @@ class WorkspaceTests(TestCase):
         Job.objects.create(fingerprint="a",title="React Developer",company="Acme",description="React",location="Remote",mode="Remote",url="https://example.com/jobs/1",source="test",last_seen=timezone.now())
         Job.objects.create(fingerprint="b",title="React Developer",company="Unconfirmed",description="React",url="https://example.com/jobs/2",source="Tavily",last_seen=timezone.now(),discovery=True)
         self.assertEqual(self.c.get("/api/jobs/").json()["total"],1)
+
+    def test_public_jobs_and_expiry(self):
+        from datetime import timedelta
+        for pk,expires,active in (("active",timezone.now()+timedelta(days=10),True),("expired",timezone.now()-timedelta(days=1),True),("closed",None,False)):
+            Job.objects.create(fingerprint=pk,title="React Developer",company="Acme",description="React",url="https://example.com/"+pk,source="LinkedIn",sources=["LinkedIn"],last_seen=timezone.now(),expires_at=expires,is_active=active)
+        self.c.logout()
+        result=self.c.get("/api/jobs/?source=LinkedIn").json()
+        self.assertEqual(result["total"],1);self.assertIsNone(result["items"][0]["score"])
+        self.assertEqual(self.c.get(f"/api/jobs/{result['items'][0]['id']}/").status_code,200)
+        self.assertEqual(self.c.get("/api/jobs/%s/"%Job.objects.get(fingerprint="expired").pk).status_code,404)
+    def test_cv_upload_not_saved_without_review(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        f=SimpleUploadedFile("resume.txt",b"Test Candidate\nFrontend Developer\nSkills\nReact, JavaScript")
+        r=self.c.post("/api/profile/import/",{"cv":f})
+        self.assertEqual(r.status_code,200);self.assertEqual(r.json()["fields"]["role"],"Frontend Developer")
+        self.assertEqual(Profile.objects.get(user=self.user).data["name"],"One")

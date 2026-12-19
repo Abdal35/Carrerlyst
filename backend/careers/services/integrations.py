@@ -9,7 +9,7 @@ def encrypt(key): return cipher().encrypt(key.encode()).decode() if key else ""
 def decrypt(value): return cipher().decrypt(value.encode()).decode() if value else ""
 DEFAULTS={
 "openai":("gpt-4.1-mini",True),"groq":("llama-3.3-70b-versatile",False),"gemini":("gemini-2.5-flash",True),
-"jobicy":("",False),"arbeitnow":("",False),"tavily":("",False),"jooble":("",False),"adzuna":("",False),"greenhouse":("",False),"lever":("",False)}
+"jsearch":("",False),"jobicy":("",False),"arbeitnow":("",False),"tavily":("",False),"jooble":("",False),"adzuna":("",False),"greenhouse":("",False),"lever":("",False)}
 def configs():
     records=list(Integration.objects.all()); configured={x.provider for x in records}; result=[]
     for x in records:

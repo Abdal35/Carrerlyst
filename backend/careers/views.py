@@ -9,11 +9,15 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_http_methods
 from django.utils import timezone
 from django.db import IntegrityError,DatabaseError,transaction
+from django.db.models import Q
 import logging
 logger=logging.getLogger(__name__)
 from django.shortcuts import get_object_or_404
 from .models import Profile,Job,SavedJob,Resume,SearchRun,AIUsage
 from .services.matching import match
+from .services.lifecycle import active_filter
+from .services.cv_import import import_cv
+from django.core.cache import cache
 from .services.aggregation import refresh
 from .services.integrations import configs
 from .services.resumes import base_resume,draft,pdf,reference,sanitized_resume,validate_photo,TEMPLATES
@@ -38,7 +42,7 @@ def reserve_ai(user):
         if count>=limit: raise ValueError("Daily AI request limit reached. You can still edit and download manually.")
         AIUsage.objects.create(user=user)
 def get_profile(user): return Profile.objects.get_or_create(user=user)[0]
-def job_data(j): return {**j.metadata,"id":j.pk,"title":j.title,"company":j.company,"location":j.location,"url":j.url,"description":j.description,"source":j.source,"sources":j.sources,"mode":j.mode,"employment":j.employment,"posted":j.posted,"last_seen":j.last_seen,"discovery":j.discovery}
+def job_data(j): return {**{k:v for k,v in j.metadata.items() if k not in ("providerJobId","providerCountry","provider")}, "expires":j.expires_at or j.metadata.get("expires",""),"id":j.pk,"title":j.title,"company":j.company,"location":j.location,"url":j.url,"description":j.description,"source":j.source,"sources":j.sources,"mode":j.mode,"employment":j.employment,"posted":j.posted,"last_seen":j.last_seen,"discovery":j.discovery}
 def resume_data(r): return {"id":r.pk,"job_id":r.job_id,"updated_at":r.updated_at,**r.data}
 @ensure_csrf_cookie
 @require_http_methods(["GET"])
@@ -79,46 +83,77 @@ def source_status(request):
     run=SearchRun.objects.filter(user=request.user).order_by("-created_at").first()
     cs=configs()
     return JsonResponse({"sources":[{"name":c["label"],"provider":c["provider"],"configured":bool(c["key"] or c["provider"] in ("jobicy","arbeitnow","greenhouse","lever"))} for c in cs if c["provider"] not in ("openai","groq","gemini")],"models":[{"name":c["label"],"provider":c["provider"],"model":c["model"],"vision":c["vision"],"configured":bool(c["key"])} for c in cs if c["provider"] in ("openai","groq","gemini")],"last_run":run.statuses if run else [],"last_updated":run.created_at if run else None})
+@require_http_methods(["POST"])
+def public_sync(request):
+    # Anonymous visitors can trigger only the two free shared feeds, at most hourly.
+    if not cache.add("public-job-refresh-v1",True,3600):
+        return JsonResponse({"statuses":[],"message":"Shared feed already checked; showing stored current listings."})
+    try: return JsonResponse({"statuses":refresh(None,{},public=True)})
+    except DatabaseError: return error("Job refresh temporarily unavailable.",503)
+@authenticated
+@require_http_methods(["POST"])
+def cv_import(request):
+    file=request.FILES.get("cv"); ai=request.POST.get("ai_consent")=="1"
+    if not file:return error("Upload a CV first.")
+    if ai:reserve_ai(request.user)
+    values,method=import_cv(file,ai,configs() if ai else ())
+    if not values:return error("No profile fields found. Try a different CV or fill your profile manually.")
+    return JsonResponse({"fields":values,"method":method})
 @authenticated
 @require_http_methods(["POST"])
 def sync(request):
     prof=get_profile(request.user); p=prof.data
-    if not p.get("role") or not p.get("skills"):return error("Complete your target role and skills first.")
+    if not p.get("role") or not p.get("skills"): p={}
     last=SearchRun.objects.filter(user=request.user).order_by("-created_at").first()
     if last and last.created_at>=prof.updated_at and timezone.now()-last.created_at<timedelta(seconds=30):return JsonResponse({"statuses":last.statuses,"message":"Recent refresh reused."})
     try: return JsonResponse({"statuses":refresh(request.user,p)})
     except DatabaseError:
         logger.exception("Job refresh database operation failed")
         return error("Job refresh temporarily busy. Existing matches remain available; retry shortly.",503)
-@authenticated
+def profile_match(request):
+    p=get_profile(request.user).data if request.user.is_authenticated else {}
+    return p if p.get("role") and p.get("skills") else {}
+def scored(j,p,saved):
+    d=job_data(j)
+    score=match(d,p) if p else {"score":None,"matched":[],"gaps":[],"reasons":[],"related":False,"compatible":False}
+    return {**d,**score,"saved":j.pk in saved}
 @require_http_methods(["GET"])
 def jobs(request):
-    p=get_profile(request.user).data; q=request.GET.get("q","").lower(); mode=request.GET.get("mode",""); broad=request.GET.get("broader")=="1"; saved_only=request.GET.get("saved")=="1"; discoveries=request.GET.get("discoveries")=="1"
-    saved=set(SavedJob.objects.filter(user=request.user).values_list("job_id",flat=True))
-    qs=Job.objects.filter(last_seen__gte=timezone.now()-timedelta(days=7)) if not saved_only else Job.objects.filter(pk__in=saved)
+    p=profile_match(request); q=request.GET.get("q","").lower().strip()[:150]; mode=request.GET.get("mode",""); broad=request.GET.get("broader")=="1"; saved_only=request.GET.get("saved")=="1"; discoveries=request.GET.get("discoveries")=="1"; source=request.GET.get("source","")
+    browse=request.GET.get("all")=="1" or not p
+    if saved_only and not request.user.is_authenticated:return error("Sign in to see saved jobs.",401)
+    saved=set(SavedJob.objects.filter(user=request.user).values_list("job_id",flat=True)) if request.user.is_authenticated else set()
+    qs=Job.objects.filter(active_filter(timezone.now()))
+    if saved_only:qs=qs.filter(pk__in=saved)
     if not discoveries and not saved_only:qs=qs.filter(discovery=False)
     if mode:qs=qs.filter(mode__iexact=mode)
-    result=[]; related=[]; scope="broader" if broad else "strict"
-    for j in qs.iterator(chunk_size=500):
-        d=job_data(j)
-        if q and q not in (j.title+" "+j.company+" "+j.description+" "+j.location).lower():continue
-        s=match(d,p)
-        item={**d,**s,"saved":j.pk in saved}
-        if not saved_only:
-            if not s["related"]: continue
-            if not broad and not s["compatible"]: continue
-            if not broad and s["score"]<35:
-                related.append(item); continue
+    for word in q.split(): qs=qs.filter(Q(title__icontains=word)|Q(company__icontains=word)|Q(description__icontains=word)|Q(location__icontains=word))
+    result=[]; related=[]; scope="all" if browse else "broader" if broad else "strict"
+    for j in qs.iterator(chunk_size=300):
+        if source and source not in j.sources and source!=j.source:continue
+        if q and not all(x in (j.title+" "+j.company+" "+j.description+" "+j.location).lower() for x in q.split()):continue
+        item=scored(j,p,saved)
+        if not saved_only and not browse:
+            if not item["related"]:continue
+            if not broad and not item["compatible"]:continue
+            if not broad and item["score"]<35:related.append(item);continue
         result.append(item)
-    if not result and related and not saved_only and not broad:
-        result=related; scope="related"
-    result.sort(key=lambda j:(j["score"],j["posted"] or j["last_seen"]),reverse=True)
-    page=max(1,int(request.GET.get("page",1))); size=24
+    if not result and related and not saved_only and not browse:result=related;scope="related"
+    result.sort(key=lambda j:((j["score"] or 0) if not browse else 0,j["posted"] or j["last_seen"]),reverse=True)
+    try:page=max(1,int(request.GET.get("page",1)))
+    except ValueError: return error("Invalid page.")
+    size=24
     return JsonResponse({"items":result[(page-1)*size:page*size],"total":len(result),"match_scope":scope,"page":page,"pages":max(1,(len(result)+size-1)//size)})
+@require_http_methods(["GET"])
+def job_detail(request,pk):
+    j=Job.objects.filter(active_filter(timezone.now()),pk=pk).first()
+    if not j:return error("This listing is no longer available.",404)
+    saved={pk} if request.user.is_authenticated and SavedJob.objects.filter(user=request.user,job_id=pk).exists() else set()
+    return JsonResponse(scored(j,profile_match(request),saved))
 @authenticated
 @require_http_methods(["POST"])
 def save_job(request,pk):
-    j=get_object_or_404(Job,pk=pk);obj,created=SavedJob.objects.get_or_create(user=request.user,job=j)
+    j=get_object_or_404(Job,active_filter(timezone.now()),pk=pk);obj,created=SavedJob.objects.get_or_create(user=request.user,job=j)
     if not created:obj.delete()
     return JsonResponse({"saved":created})
 @authenticated
@@ -127,7 +162,7 @@ def resumes(request):
     if request.method=="GET":return JsonResponse({"items":[resume_data(r) for r in Resume.objects.filter(user=request.user).order_by("-updated_at")[:100]]})
     d=read(request);p=get_profile(request.user).data
     if not p.get("role") or not p.get("skills"):return error("Complete your role and skills first.")
-    j=get_object_or_404(Job,pk=d["job_id"],discovery=False) if d.get("job_id") else None
+    j=get_object_or_404(Job,active_filter(timezone.now()),pk=d["job_id"],discovery=False) if d.get("job_id") else None
     jd=job_data(j) if j else None
     r=base_resume(p,jd,d.get("template","executive")); warning=""
     if d.get("ai") and p.get("consent"):

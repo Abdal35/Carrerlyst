@@ -18,6 +18,8 @@ class Job(models.Model):
     posted=models.DateTimeField(null=True,blank=True)
     last_seen=models.DateTimeField(db_index=True)
     discovery=models.BooleanField(default=False)
+    expires_at=models.DateTimeField(null=True,blank=True,db_index=True)
+    is_active=models.BooleanField(default=True,db_index=True)
     metadata=models.JSONField(default=dict,blank=True)
     class Meta: ordering=["-last_seen"]
 class SavedJob(models.Model):
@@ -41,7 +43,7 @@ class SearchRun(models.Model):
     statuses=models.JSONField(default=list)
     created_at=models.DateTimeField(auto_now_add=True)
 class Integration(models.Model):
-    PROVIDERS=[(x,x.title()) for x in ("openai","groq","gemini","tavily","jooble","adzuna","greenhouse","lever","jobicy","arbeitnow")]
+    PROVIDERS=[(x,x.title()) for x in ("openai","groq","gemini","tavily","jooble","adzuna","greenhouse","lever","jobicy","arbeitnow","jsearch")]
     provider=models.CharField(max_length=30,choices=PROVIDERS)
     label=models.CharField(max_length=100)
     model_name=models.CharField(max_length=150,blank=True,help_text="AI model ID; leave blank for job providers")

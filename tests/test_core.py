@@ -57,3 +57,24 @@ class Tests(unittest.TestCase):
             self.assertEqual(output["sections"]["experience"],r["sections"]["experience"])
             self.assertNotIn(P["name"],str(call.call_args))
 if __name__=="__main__":unittest.main()
+
+class UpgradeTests(unittest.TestCase):
+    def test_cv_import_local(self):
+        from careers.services.cv_import import parse_text
+        p=parse_text("Aisha Khan\nFrontend Developer\naisha@example.com\nSkills\nReact, JavaScript\nEducation\nBS Computer Science")
+        self.assertEqual(p["name"],"Aisha Khan");self.assertEqual(p["role"],"Frontend Developer")
+        self.assertEqual(p["skills"],"React, JavaScript");self.assertEqual(p["education"],"BS Computer Science")
+    def test_deadline_date_only_end_of_day(self):
+        from careers.services.lifecycle import deadline
+        self.assertEqual(deadline("2026-12-31").hour,23)
+        self.assertIsNone(deadline("unknown"))
+    def test_jsearch_real_links_only(self):
+        from careers.services.jsearch import publisher
+        self.assertEqual(publisher("https://www.linkedin.com/jobs/view/123"),"LinkedIn")
+        self.assertEqual(publisher("https://pk.indeed.com/viewjob?jk=abc"),"Indeed")
+        self.assertEqual(publisher("https://linkedin.com.evil.example/jobs/view/123"),"")
+        data={"status":"OK","data":{"jobs":[{"job_id":"1","job_title":"Frontend Developer","employer_name":"Test Employer","job_location":"Pakistan","job_description":"React","job_apply_link":"https://example.com/jobs/123","apply_options":[{"publisher":"LinkedIn","apply_link":"https://www.linkedin.com/jobs/view/123"},{"publisher":"Indeed","apply_link":"https://pk.indeed.com/viewjob?jk=abc"},{"publisher":"Employer","apply_link":"https://example.com/jobs/123","is_direct":True}]}]}}
+        with patch("careers.services.providers.http",return_value=data) as m:
+            rows=fetch({"provider":"jsearch","label":"JSearch","key":"mock","options":{"country":"pk","pages":2}},P)
+            self.assertEqual(len(rows),1);self.assertIn("LinkedIn",rows[0]["sources"]);self.assertIn("Indeed",rows[0]["sources"])
+            self.assertEqual(rows[0]["metadata"]["applyUrl"],"https://example.com/jobs/123");self.assertEqual(m.call_count,3)

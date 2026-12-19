@@ -1,9 +1,27 @@
-> **Render demo:** https://carrerlyst.onrender.com — free web service. The deployed Blueprint uses temporary SQLite because the workspace already has an active free PostgreSQL instance. Data may reset on restart or redeployment. For persistent production data configure a separate PostgreSQL DATABASE_URL; the downloadable source includes the PostgreSQL and paid production Blueprint examples.
-
-# Carrerlyst 2.2 | AI Career Platform
+# Carrerlyst 2.3 | AI Career Platform
 
 Version 2.2: mobile outside-tap dismissal, automatic refresh after profile changes, broader live feed coverage, improved role matching and clearly labelled related matches. No fabricated vacancies. The free Render demo uses temporary SQLite; PostgreSQL is recommended for permanent accounts.
 A profile-first AI career platform. React + Tailwind CSS, Django with session authentication, PostgreSQL for production (SQLite for local development). This React/Django codebase is independent of the earlier Sites preview. It includes improved job metadata, readable job details and original application links.
+
+**Live demo:** https://carrerlyst.onrender.com/ (free Render SQLite, temporary data). The free PostgreSQL alternative is `render.postgres.free.yaml`. For permanent production data use PostgreSQL.
+
+## Version 2.3 — job lifecycle and CV import
+
+- Browse current listings as a guest, or toggle All active jobs without profile filtering. No match score is fabricated when no profile exists.
+- Job cards open dedicated shareable detail routes with match score, source links, Apply Now and Tailor my resume. Guests must sign in before saving or tailoring.
+- Import PDF/DOCX/TXT locally into editable profile fields. Scan/image extraction is optional, with explicit consent and an API-configured vision model. Review all imported fields. The document is not persisted.
+- Active jobs have an indexed expiry and active flag. Records with a published deadline are retained and visible until that deadline unless marked closed. With no deadline, listings are visible only if last confirmed within 72 hours and not posted more than 30 days ago (when a posting date is supplied). Expired records remain stored for past resume history but are not offered in searches or detail routes.
+- JSearch (OpenWeb Ninja, Google for Jobs) supports publisher-targeted queries for LinkedIn and Indeed. It does not use the official LinkedIn or Indeed APIs; publisher badges require a matching original listing URL. Direct employer links are preferred where provided. Coverage, quotas, freshness and redistribution rights depend on provider and publisher terms.
+
+### Configure LinkedIn / Indeed coverage
+
+1. Obtain a JSearch key at https://www.openwebninja.com/api/jsearch (confirm your plan permits storage and republication before enabling).
+2. Django Admin → Integrations → Jsearch → enable and enter the private API key.
+3. Options: `{"country":"pk","pages":2,"publisher_search":true,"default_location":"Pakistan"}`. Each search page consumes a credit, and each refresh can issue up to three queries. Pages are capped at five per query; adjust for budget.
+4. Save, open the dashboard and refresh after completing the profile; then use the LinkedIn/Indeed source filter. Results are only shown if returned by the provider. Guest refresh only checks free shared feeds.
+5. Optional recurring production task: `python manage.py recheck_jobs --limit 20` (each rechecked ID can consume a credit). A successful details response that omits an ID can indicate closure; failures do not mark jobs closed. Unknown closing dates remain uncertain. The paid Render cron example runs it daily.
+
+Documentation: https://www.openwebninja.com/api/jsearch/docs and https://www.openwebninja.com/help/api/jsearch.
 
 ## Product flow
 
@@ -125,8 +143,8 @@ References: https://jobicy.com/jobs-rss-feed ; https://www.arbeitnow.com/blog/jo
 This repository provides a free testing Blueprint (`render.yaml`) and a separate paid production example (`render.production.yaml`).
 
 1. In Render, select **New → Blueprint**, connect this repository, and review the resources before deploying.
-2. The default free Blueprint provisions a Python web service with temporary SQLite. The alternative render.postgres.free.yaml provisions a free PostgreSQL database if the workspace has capacity. Free service limits, inactivity, database expiration and quotas apply. No paid cron is included; refresh manually after profile completion or using Refresh jobs.
-3. For administration, set `RENDER_ADMIN_EMAIL` and `RENDER_ADMIN_PASSWORD` as private Render environment variables and redeploy. The bootstrap command creates an admin only if the email does not already exist. For persistent databases, remove both bootstrap environment variables after successful creation. On temporary SQLite, keep them private while testing if you need the admin recreated after data loss. Never commit credentials.
+2. The default free Blueprint provisions a Python web service and PostgreSQL. Free service limits, inactivity, database expiration and quotas apply. No paid cron is included; refresh manually after profile completion or using Refresh jobs.
+3. For administration, set `RENDER_ADMIN_EMAIL` and `RENDER_ADMIN_PASSWORD` as private Render environment variables and redeploy. The bootstrap command creates an admin only if the email does not already exist. Remove the password environment variable after successful creation. Never commit credentials.
 4. Access `/admin/` and enable/configure integrations. Keys from the earlier preview are not migrated. Public no-key feeds can operate when enabled; AI and paid API features require valid provider keys.
 5. For daily scheduled refresh and longer-term production hosting, review the paid example Blueprint and its costs. Share the same stable SECRET_KEY and database with the cron service.
 
@@ -134,7 +152,7 @@ Official docs: https://render.com/docs/deploy-django · https://render.com/docs/
 
 ### Source bundle
 
-All editable source is now committed directly in frontend/, backend/ and tests/. The source ZIP contains the current release. The root build script runs the normal application build on Render.
+The initial GitHub upload contains `carrerlyst-source.zip` with the full editable frontend, backend, migrations and tests. Unzip it to access the source tree locally. The root build script extracts this bundle and runs the normal application build automatically on Render.
 
 ## Matching and updates
 

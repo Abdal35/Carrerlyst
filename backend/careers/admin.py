@@ -28,8 +28,8 @@ class IntegrationAdmin(admin.ModelAdmin):
     def key_configured(self,obj): return bool(obj and obj.encrypted_key)
 @admin.register(Job)
 class JobAdmin(admin.ModelAdmin):
-    list_display=("title","company","source","location","last_seen","discovery")
-    list_filter=("source","discovery")
+    list_display=("title","company","source","location","last_seen","expires_at","is_active","discovery")
+    list_filter=("source","is_active","discovery")
     search_fields=("title","company","location")
 @admin.register(SearchRun)
 class RunAdmin(admin.ModelAdmin):
