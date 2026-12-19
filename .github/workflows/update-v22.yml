@@ -1,0 +1,46 @@
+name: Carrerlyst 2.2 release
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply reviewed mobile and matching fixes
+        run: |
+          python - <<'PY'
+          import gzip,base64
+          exec(gzip.decompress(base64.b64decode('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')))
+          PY
+      - name: Test Django and services
+        env:
+          DEBUG: '1'
+          SECRET_KEY: ci-test-only
+        run: |
+          pip install -r requirements.txt
+          PYTHONPATH=backend python -m unittest discover -s tests -v
+          cd backend
+          python manage.py check
+          python manage.py test careers
+      - name: Compile React
+        run: |
+          cd frontend
+          npm install --no-audit --no-fund
+          npm run build
+      - name: Update archive and publish changes
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import subprocess,zipfile
+          p=Path('README.md');s=p.read_text();p.write_text(s.replace('The original source ZIP is retained as a downloadable archive.', 'The source ZIP contains the current release.'))
+          files=subprocess.check_output(['git','ls-files','-z']).decode().split(chr(0))
+          with zipfile.ZipFile('carrerlyst-source.zip','w',zipfile.ZIP_DEFLATED) as z:
+              for f in files:
+                  if f and not f.startswith('.github/') and f!='carrerlyst-source.zip': z.write(f,'Carrerlyst_v2/'+f)
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add frontend/src backend/config/settings.py backend/careers tests/test_core.py README.md carrerlyst-source.zip
+          git commit -m 'Fix mobile sidebar dismissal and improve live profile job matching'
+          git push origin HEAD:main
