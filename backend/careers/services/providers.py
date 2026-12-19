@@ -1,0 +1,98 @@
+"""Approved API adapters. No HTML scraping or fabricated jobs."""
+import json,re,html
+from urllib.request import Request,urlopen
+from urllib.parse import urlencode,quote,urlsplit
+from urllib.error import HTTPError
+from .matching import clean,skills,fingerprint
+def http(url,params=None,data=None,key=None,timeout=9):
+    if params: url+="?"+urlencode(params)
+    headers={"Accept":"application/json","User-Agent":"Carrerlyst/2.0 (job search application)"}
+    if data is not None: headers["Content-Type"]="application/json"
+    if key: headers["Authorization"]="Bearer "+key
+    with urlopen(Request(url,data=json.dumps(data).encode() if data is not None else None,headers=headers),timeout=timeout) as resp:
+        b=resp.read(12*1024*1024+1)
+        if len(b)>12*1024*1024: raise ValueError("Response too large")
+        return json.loads(b)
+def description_text(value):
+    text=str(value or "")[:100000]
+    for _ in range(3):
+        decoded=html.unescape(text)
+        if decoded==text: break
+        text=decoded
+    text=re.sub(r"<!--.*?-->|<(script|style|noscript|svg|template)\b[^>]*>.*?</\1\s*>"," ",text,flags=re.I|re.S)
+    text=re.sub(r"<li\b[^>]*>","\n• ",text,flags=re.I)
+    text=re.sub(r"<br\b[^>]*>","\n",text,flags=re.I)
+    text=re.sub(r"</(?:h[1-6]|p|ul|ol|div|section)\s*>","\n\n",text,flags=re.I)
+    text=re.sub(r"</?[a-z][^<>]*>","",text,flags=re.I)
+    text=re.sub(r"[^\S\n]+"," ",text)
+    return re.sub(r"\n{3,}","\n\n",re.sub(r" *\n *","\n",text)).strip()
+def safe_url(value):
+    try:
+        url=str(value or "").strip()[:1000]; u=urlsplit(url)
+        return url if u.scheme=="https" and u.hostname and not u.username and not u.password else ""
+    except ValueError: return ""
+def metadata(raw):
+    # Only provider-supplied fields; no inferred salary or category.
+    salary=raw.get("salary") or raw.get("salary_text") or raw.get("salaryText") or ""
+    if isinstance(salary,dict):
+        salary=" ".join(str(x) for x in [salary.get("currency",""),salary.get("min",""),salary.get("max",""),salary.get("period","")] if x)
+    if not salary:
+        lo=raw.get("annualSalaryMin") or raw.get("salary_min"); hi=raw.get("annualSalaryMax") or raw.get("salary_max")
+        if lo or hi:
+            salary=" ".join(str(x) for x in [raw.get("annualSalaryCurrency") or raw.get("salary_currency") or "", " – ".join(str(x) for x in [lo,hi] if x), "per year" if raw.get("annualSalaryMin") or raw.get("annualSalaryMax") else ""] if x)
+    return {"salary":clean(salary)[:300],"level":clean(raw.get("jobLevel") or raw.get("seniority") or "")[:100],"industry":clean(raw.get("jobIndustry") or raw.get("industry") or (raw.get("category") or {}).get("label","") if isinstance(raw.get("category"),dict) else raw.get("jobIndustry") or raw.get("industry") or raw.get("category") or "")[:180],"expires":clean(raw.get("expiryDate") or raw.get("deadline") or raw.get("expires") or "")[:80],"tags":[clean(x)[:100] for x in raw.get("tags",[])[:30]] if isinstance(raw.get("tags"),list) else [],"applyUrl":safe_url(raw.get("applyUrl") or raw.get("apply_url") or raw.get("application_url") or raw.get("applicationUrl"))}
+def row(source,title,company,location,url,description="",mode="",employment="",posted=None,discovery=False,raw=None):
+    title=clean(title)[:220]; company=clean(company)[:220] or "Unconfirmed"; location=clean(location)[:220]; url=safe_url(url)
+    if not title or not url: return None
+    if not mode:
+        txt=(title+" "+location).lower()
+        mode="Remote" if "remote" in txt or "worldwide" in txt else "Hybrid" if "hybrid" in txt else ""
+    desc=description_text(description)
+    meta=metadata(raw or {});meta["descriptionTruncated"]=len(desc)>16000
+    return dict(fingerprint=fingerprint(title,company,location,url),title=title,company=company,location=location,url=url,description=desc[:16000],source=source,sources=[source],mode=mode,employment=clean(employment)[:80],posted=str(posted or ""),discovery=discovery,metadata=meta)
+def query_for(profile):
+    role=clean(profile.get("role"))[:100]
+    terms=[role,*skills(profile.get("skills"))[:3]]
+    return ",".join(x for x in terms if len(x)>=2)[:140],role,clean(profile.get("preferred_location"))[:100] or ("Remote" if profile.get("work_mode")=="Remote" else "")
+def fetch(c,p):
+    provider=c["provider"]; source=c["label"]; opts=c.get("options") or {}; key=c.get("key",""); tag,role,loc=query_for(p); out=[]
+    if provider=="jobicy":
+        params={"count":75}
+        if tag: params.update(tag=tag,order="match")
+        data=http("https://jobicy.com/api/jobs",params)
+        out=[row(source,x.get("jobTitle"),x.get("companyName"),x.get("jobGeo"),x.get("url"),x.get("jobDescription") or x.get("jobExcerpt"),"Remote",", ".join(x.get("jobType",[]) if isinstance(x.get("jobType"),list) else [str(x.get("jobType",""))]),x.get("pubDate"),raw=x) for x in data.get("jobs",[])]
+    elif provider=="arbeitnow":
+        data=http("https://www.arbeitnow.com/api/job-board-api")
+        out=[row(source,x.get("title"),x.get("company_name"),x.get("location"),x.get("url"),x.get("description"),"Remote" if x.get("remote") else "",", ".join(x.get("job_types",[])),x.get("created_at"),raw=x) for x in data.get("data",[])]
+    elif provider=="jooble":
+        if not key: raise ValueError("API key not configured")
+        data=http("https://jooble.org/api/"+quote(key,safe=""),data={"keywords":role or tag,"location":loc or "Remote","page":"1","ResultOnPage":70})
+        out=[row(source,x.get("title"),x.get("company"),x.get("location"),x.get("link"),x.get("snippet"),employment=x.get("type"),posted=x.get("updated"),raw=x) for x in data.get("jobs",[])]
+    elif provider=="adzuna":
+        if not key or not opts.get("app_id"): raise ValueError("App ID and API key required")
+        market=str(opts.get("market","gb")).lower()
+        if not re.fullmatch("[a-z]{2}",market): raise ValueError("Invalid market")
+        data=http(f"https://api.adzuna.com/v1/api/jobs/{market}/search/1",{"app_id":opts["app_id"],"app_key":key,"results_per_page":50,"what":role,"where":loc,"content-type":"application/json"})
+        out=[row(source,x.get("title"),(x.get("company") or {}).get("display_name"),(x.get("location") or {}).get("display_name"),x.get("redirect_url"),x.get("description"),employment=x.get("contract_time"),posted=x.get("created"),raw=x) for x in data.get("results",[])]
+    elif provider in ("greenhouse","lever"):
+        boards=opts.get("boards",""); boards=boards.split(",") if isinstance(boards,str) else boards
+        for board in list(boards or [])[:8]:
+            board=str(board).strip()
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}",board): continue
+            try:
+                if provider=="greenhouse":
+                    data=http("https://boards-api.greenhouse.io/v1/boards/"+board+"/jobs",{"content":"true"},timeout=6)
+                    out.extend(row(source,x.get("title"),board,(x.get("location") or {}).get("name"),x.get("absolute_url"),x.get("content"),posted=x.get("updated_at"),raw=x) for x in data.get("jobs",[]))
+                else:
+                    data=http("https://api.lever.co/v0/postings/"+board,{"mode":"json"},timeout=6)
+                    out.extend(row(source,x.get("text"),board,(x.get("categories") or {}).get("location"),x.get("hostedUrl"),x.get("descriptionPlain") or x.get("description"),x.get("workplaceType","").title(),(x.get("categories") or {}).get("commitment"),x.get("createdAt"),raw=x) for x in data)
+            except Exception: continue
+        if not out: raise ValueError("No board results; verify employer slugs")
+    elif provider=="tavily":
+        if not key: raise ValueError("API key not configured")
+        data=http("https://api.tavily.com/search",key=key,data={"query":f"{role or tag} {loc} open job vacancy careers apply","search_depth":"basic","max_results":20,"time_range":"month","include_domains":["job-boards.greenhouse.io","boards.greenhouse.io","jobs.lever.co","jobs.ashbyhq.com","myworkdayjobs.com"]})
+        for x in data.get("results",[]):
+            url=x.get("url",""); u=urlsplit(url)
+            if not re.search(r"/(?:jobs?|postings|job|careers?)/|jobs\.lever\.co/[^/]+/[^/]+|jobs\.ashbyhq\.com/[^/]+/[^/]+",u.netloc+u.path,re.I): continue
+            out.append(row(source,x.get("title"),"Unconfirmed","",url,x.get("content"),discovery=True))
+    return [x for x in out if x][:600]

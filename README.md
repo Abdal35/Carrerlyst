@@ -123,8 +123,8 @@ References: https://jobicy.com/jobs-rss-feed ; https://www.arbeitnow.com/blog/jo
 This repository provides a free testing Blueprint (`render.yaml`) and a separate paid production example (`render.production.yaml`).
 
 1. In Render, select **New → Blueprint**, connect this repository, and review the resources before deploying.
-2. The default free Blueprint provisions a Python web service and PostgreSQL. Free service limits, inactivity, database expiration and quotas apply. No paid cron is included; refresh manually after profile completion or using Refresh jobs.
-3. For administration, set `RENDER_ADMIN_EMAIL` and `RENDER_ADMIN_PASSWORD` as private Render environment variables and redeploy. The bootstrap command creates an admin only if the email does not already exist. Remove the password environment variable after successful creation. Never commit credentials.
+2. The default free Blueprint provisions a Python web service with temporary SQLite. The alternative render.postgres.free.yaml provisions a free PostgreSQL database if the workspace has capacity. Free service limits, inactivity, database expiration and quotas apply. No paid cron is included; refresh manually after profile completion or using Refresh jobs.
+3. For administration, set `RENDER_ADMIN_EMAIL` and `RENDER_ADMIN_PASSWORD` as private Render environment variables and redeploy. The bootstrap command creates an admin only if the email does not already exist. For persistent databases, remove both bootstrap environment variables after successful creation. On temporary SQLite, keep them private while testing if you need the admin recreated after data loss. Never commit credentials.
 4. Access `/admin/` and enable/configure integrations. Keys from the earlier preview are not migrated. Public no-key feeds can operate when enabled; AI and paid API features require valid provider keys.
 5. For daily scheduled refresh and longer-term production hosting, review the paid example Blueprint and its costs. Share the same stable SECRET_KEY and database with the cron service.
 
@@ -132,7 +132,7 @@ Official docs: https://render.com/docs/deploy-django · https://render.com/docs/
 
 ### Source bundle
 
-The initial GitHub upload contains `carrerlyst-source.zip` with the full editable frontend, backend, migrations and tests. Unzip it to access the source tree locally. The root build script extracts this bundle and runs the normal application build automatically on Render.
+All editable source is now committed directly in frontend/, backend/ and tests/. The original source ZIP is retained as a downloadable archive. The root build script runs the normal application build on Render.
 
 ## Matching and updates
 

@@ -1,0 +1,167 @@
+import json,re
+from datetime import timedelta
+from functools import wraps
+from django.contrib.auth import authenticate,login,logout,get_user_model
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
+from django.http import JsonResponse,HttpResponse
+from django.views.decorators.csrf import ensure_csrf_cookie
+from django.views.decorators.http import require_http_methods
+from django.utils import timezone
+from django.db import IntegrityError,transaction
+from django.shortcuts import get_object_or_404
+from .models import Profile,Job,SavedJob,Resume,SearchRun,AIUsage
+from .services.matching import match
+from .services.aggregation import refresh
+from .services.integrations import configs
+from .services.resumes import base_resume,draft,pdf,reference,sanitized_resume,validate_photo,TEMPLATES
+def error(message,status=400): return JsonResponse({"error":message},status=status)
+def read(request):
+    obj=json.loads(request.body or b"{}")
+    if not isinstance(obj,dict): raise ValueError("Expected a JSON object.")
+    return obj
+def authenticated(fn):
+    @wraps(fn)
+    def wrapped(request,*args,**kwargs):
+        if not request.user.is_authenticated:return error("Sign in to continue.",401)
+        try:return fn(request,*args,**kwargs)
+        except (ValueError,ValidationError,TypeError,AttributeError) as e: return error(str(e)[:300])
+    return wrapped
+def reserve_ai(user):
+    import os
+    limit=max(1,int(os.getenv("AI_DAILY_LIMIT", "10")))
+    with transaction.atomic():
+        get_user_model().objects.select_for_update().get(pk=user.pk)
+        count=AIUsage.objects.filter(user=user,created_at__gte=timezone.now()-timedelta(days=1)).count()
+        if count>=limit: raise ValueError("Daily AI request limit reached. You can still edit and download manually.")
+        AIUsage.objects.create(user=user)
+def get_profile(user): return Profile.objects.get_or_create(user=user)[0]
+def job_data(j): return {**j.metadata,"id":j.pk,"title":j.title,"company":j.company,"location":j.location,"url":j.url,"description":j.description,"source":j.source,"sources":j.sources,"mode":j.mode,"employment":j.employment,"posted":j.posted,"last_seen":j.last_seen,"discovery":j.discovery}
+def resume_data(r): return {"id":r.pk,"job_id":r.job_id,"updated_at":r.updated_at,**r.data}
+@ensure_csrf_cookie
+@require_http_methods(["GET"])
+def session(request): return JsonResponse({"user":{"name":request.user.first_name,"email":request.user.email,"admin":request.user.is_staff} if request.user.is_authenticated else None})
+@require_http_methods(["POST"])
+def sign_in(request):
+    try:
+        d=read(request); user=authenticate(request,username=str(d.get("email","")).strip().lower(),password=d.get("password",""))
+        if not user:return error("Invalid email or password.",401)
+        login(request,user);return JsonResponse({"ok":True})
+    except (ValueError,TypeError):return error("Invalid credentials.")
+@require_http_methods(["POST"])
+def register(request):
+    try:
+        d=read(request);email=str(d.get("email","")).strip().lower();name=str(d.get("name","")).strip()[:150];pw=str(d.get("password",""))
+        from django.core.validators import validate_email
+        validate_email(email); validate_password(pw)
+        if len(email)>150:return error("Email is too long.")
+        user=get_user_model().objects.create_user(username=email,email=email,password=pw,first_name=name)
+        Profile.objects.create(user=user,data={"name":name,"email":email});login(request,user);return JsonResponse({"ok":True},status=201)
+    except IntegrityError:return error("This email already has an account.",409)
+    except (ValueError,ValidationError) as e:return error("; ".join(e.messages) if isinstance(e,ValidationError) else str(e))
+@require_http_methods(["POST"])
+def sign_out(request):logout(request);return JsonResponse({"ok":True})
+@authenticated
+@require_http_methods(["GET","PUT"])
+def profile(request):
+    p=get_profile(request.user)
+    if request.method=="PUT":
+        d=read(request);
+        if not all(str(d.get(k,'')).strip() for k in ('name','role','skills')):return error('Full name, target role and skills are required.')
+        fields=("name","email","phone","location","role","skills","summary","experience","education","projects","certifications","languages","links","interests","years","seniority","work_mode","employment","preferred_location")
+        p.data={k:str(d.get(k,""))[:12000] for k in fields};p.data["photo"]=validate_photo(d.get("photo"));p.data["consent"]=bool(d.get("consent"));p.save()
+    return JsonResponse(p.data)
+@authenticated
+@require_http_methods(["GET"])
+def source_status(request):
+    run=SearchRun.objects.filter(user=request.user).order_by("-created_at").first()
+    cs=configs()
+    return JsonResponse({"sources":[{"name":c["label"],"provider":c["provider"],"configured":bool(c["key"] or c["provider"] in ("jobicy","arbeitnow","greenhouse","lever"))} for c in cs if c["provider"] not in ("openai","groq","gemini")],"models":[{"name":c["label"],"provider":c["provider"],"model":c["model"],"vision":c["vision"],"configured":bool(c["key"])} for c in cs if c["provider"] in ("openai","groq","gemini")],"last_run":run.statuses if run else [],"last_updated":run.created_at if run else None})
+@authenticated
+@require_http_methods(["POST"])
+def sync(request):
+    p=get_profile(request.user).data
+    if not p.get("role") or not p.get("skills"):return error("Complete your target role and skills first.")
+    last=SearchRun.objects.filter(user=request.user).order_by("-created_at").first()
+    if last and timezone.now()-last.created_at<timedelta(seconds=30):return JsonResponse({"statuses":last.statuses,"message":"Recent refresh reused."})
+    return JsonResponse({"statuses":refresh(request.user,p)})
+@authenticated
+@require_http_methods(["GET"])
+def jobs(request):
+    p=get_profile(request.user).data; q=request.GET.get("q","").lower(); mode=request.GET.get("mode",""); broad=request.GET.get("broader")=="1"; saved_only=request.GET.get("saved")=="1"; discoveries=request.GET.get("discoveries")=="1"
+    saved=set(SavedJob.objects.filter(user=request.user).values_list("job_id",flat=True))
+    qs=Job.objects.filter(last_seen__gte=timezone.now()-timedelta(days=7)) if not saved_only else Job.objects.filter(pk__in=saved)
+    if not discoveries and not saved_only:qs=qs.filter(discovery=False)
+    if mode:qs=qs.filter(mode__iexact=mode)
+    result=[]
+    for j in qs.iterator(chunk_size=500):
+        d=job_data(j)
+        if q and q not in (j.title+" "+j.company+" "+j.description+" "+j.location).lower():continue
+        s=match(d,p)
+        if not saved_only and not broad and (not s["compatible"] or not s["related"] or s["score"]<35):continue
+        result.append({**d,**s,"saved":j.pk in saved})
+    result.sort(key=lambda j:(j["score"],j["posted"] or j["last_seen"]),reverse=True)
+    page=max(1,int(request.GET.get("page",1))); size=24
+    return JsonResponse({"items":result[(page-1)*size:page*size],"total":len(result),"page":page,"pages":max(1,(len(result)+size-1)//size)})
+@authenticated
+@require_http_methods(["POST"])
+def save_job(request,pk):
+    j=get_object_or_404(Job,pk=pk);obj,created=SavedJob.objects.get_or_create(user=request.user,job=j)
+    if not created:obj.delete()
+    return JsonResponse({"saved":created})
+@authenticated
+@require_http_methods(["GET","POST"])
+def resumes(request):
+    if request.method=="GET":return JsonResponse({"items":[resume_data(r) for r in Resume.objects.filter(user=request.user).order_by("-updated_at")[:100]]})
+    d=read(request);p=get_profile(request.user).data
+    if not p.get("role") or not p.get("skills"):return error("Complete your role and skills first.")
+    j=get_object_or_404(Job,pk=d["job_id"],discovery=False) if d.get("job_id") else None
+    jd=job_data(j) if j else None
+    r=base_resume(p,jd,d.get("template","executive")); warning=""
+    if d.get("ai") and p.get("consent"):
+        try:
+            reserve_ai(request.user)
+            r=draft(p,jd,r,"Create a polished truthful resume tailored to the job." if j else "Create a polished profile resume.","",[],configs())
+        except ValueError as e: warning=str(e)
+    obj=Resume.objects.create(user=request.user,job=j,data=r)
+    return JsonResponse({**resume_data(obj),"warning":warning},status=201)
+@authenticated
+@require_http_methods(["GET","PUT","DELETE"])
+def resume_detail(request,pk):
+    r=get_object_or_404(Resume,pk=pk,user=request.user)
+    if request.method=="DELETE":r.delete();return JsonResponse({"ok":True})
+    if request.method=="PUT":r.data=sanitized_resume(read(request),r.data);r.save()
+    return JsonResponse(resume_data(r))
+@authenticated
+@require_http_methods(["POST"])
+def revise(request,pk):
+    r=get_object_or_404(Resume,pk=pk,user=request.user);p=get_profile(request.user).data
+    if not p.get("consent"):return error("Enable AI drafting consent in your profile first.",403)
+    prompt=request.POST.get("prompt",""); file=request.FILES.get("reference")
+    if not prompt and not file:return error("Enter a revision prompt or attach a reference.")
+    if file and not request.POST.get("reference_consent"):return error("Confirm permission to send the reference to the configured AI provider.")
+    text,images=reference(file);reserve_ai(request.user);data=draft(p,job_data(r.job) if r.job else None,r.data,prompt,text,images,configs())
+    # Create a new version; original is retained.
+    obj=Resume.objects.create(user=request.user,job=r.job,data=data)
+    return JsonResponse(resume_data(obj),status=201)
+@authenticated
+@require_http_methods(["GET"])
+def export_pdf(request,pk):
+    r=get_object_or_404(Resume,pk=pk,user=request.user)
+    if not r.data.get("approved"):return error("Review and approve your resume before exporting.")
+    response=HttpResponse(pdf(r.data),content_type="application/pdf")
+    response["Content-Disposition"]='attachment; filename="Carrerlyst-Resume.pdf"'
+    return response
+
+@authenticated
+@require_http_methods(["GET"])
+def export_image(request,pk):
+    import fitz
+    r=get_object_or_404(Resume,pk=pk,user=request.user)
+    if not r.data.get("approved"):return error("Review and approve your resume before exporting.")
+    with fitz.open(stream=pdf(r.data),filetype="pdf") as doc:
+        pix=doc[0].get_pixmap(matrix=fitz.Matrix(2,2),alpha=False)
+        png=pix.tobytes("png")
+    response=HttpResponse(png,content_type="image/png")
+    response["Content-Disposition"]='attachment; filename="Carrerlyst-Resume-Page-1.png"'
+    return response

@@ -1,0 +1,25 @@
+"""Django integration tests; run after installing requirements."""
+from django.test import TestCase,Client,override_settings
+from django.contrib.auth import get_user_model
+from django.utils import timezone
+from .models import Profile,Job
+@override_settings(SECURE_SSL_REDIRECT=False)
+class WorkspaceTests(TestCase):
+    def setUp(self):
+        self.c=Client();self.user=get_user_model().objects.create_user(username="one@example.com",email="one@example.com",password="LongTestPassword42!")
+        self.c.force_login(self.user)
+        Profile.objects.create(user=self.user,data={"name":"One","role":"Developer","skills":"React"})
+    def test_profile_and_resume(self):
+        self.assertEqual(self.c.get("/api/profile/").status_code,200)
+        response=self.c.post("/api/resumes/",{"template":"editorial","ai":False},content_type="application/json")
+        self.assertEqual(response.status_code,201); r=response.json()
+        self.assertEqual(r["name"],"One")
+        self.assertEqual(self.c.get(f"/api/resumes/{r['id']}/pdf/").status_code,400)
+        self.c.put(f"/api/resumes/{r['id']}/", {**r,"approved":True},content_type="application/json")
+        self.assertEqual(self.c.get(f"/api/resumes/{r['id']}/pdf/").status_code,200)
+        other=get_user_model().objects.create_user(username="other",password="AnotherPassword42!")
+        self.c.force_login(other);self.assertEqual(self.c.get(f"/api/resumes/{r['id']}/").status_code,404)
+    def test_jobs_exclude_discovery(self):
+        Job.objects.create(fingerprint="a",title="React Developer",company="Acme",description="React",location="Remote",mode="Remote",url="https://example.com/jobs/1",source="test",last_seen=timezone.now())
+        Job.objects.create(fingerprint="b",title="React Developer",company="Unconfirmed",description="React",url="https://example.com/jobs/2",source="Tavily",last_seen=timezone.now(),discovery=True)
+        self.assertEqual(self.c.get("/api/jobs/").json()["total"],1)

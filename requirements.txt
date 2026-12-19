@@ -1,0 +1,11 @@
+Django>=5.2,<5.3
+gunicorn>=23,<24
+whitenoise>=6.9,<7
+dj-database-url>=2.3,<4
+psycopg[binary]>=3.2,<4
+requests>=2.32,<3
+Pillow>=11,<14
+PyMuPDF>=1.25,<2
+reportlab>=4.3,<5
+python-dotenv>=1.0,<2
+cryptography>=44,<48
