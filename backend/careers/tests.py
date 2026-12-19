@@ -2,7 +2,8 @@
 from django.test import TestCase,Client,override_settings
 from django.contrib.auth import get_user_model
 from django.utils import timezone
-from .models import Profile,Job
+from .models import Profile,Job,SearchRun
+from unittest.mock import patch
 @override_settings(SECURE_SSL_REDIRECT=False)
 class WorkspaceTests(TestCase):
     def setUp(self):
@@ -19,6 +20,12 @@ class WorkspaceTests(TestCase):
         self.assertEqual(self.c.get(f"/api/resumes/{r['id']}/pdf/").status_code,200)
         other=get_user_model().objects.create_user(username="other",password="AnotherPassword42!")
         self.c.force_login(other);self.assertEqual(self.c.get(f"/api/resumes/{r['id']}/").status_code,404)
+    def test_refresh_after_profile_edit(self):
+        SearchRun.objects.create(user=self.user,statuses=[])
+        p=Profile.objects.get(user=self.user);p.data["role"]="Frontend Developer";p.save()
+        with patch("careers.views.refresh",return_value=[]) as refresh:
+            self.assertEqual(self.c.post("/api/jobs/refresh/").status_code,200)
+            refresh.assert_called_once()
     def test_jobs_exclude_discovery(self):
         Job.objects.create(fingerprint="a",title="React Developer",company="Acme",description="React",location="Remote",mode="Remote",url="https://example.com/jobs/1",source="test",last_seen=timezone.now())
         Job.objects.create(fingerprint="b",title="React Developer",company="Unconfirmed",description="React",url="https://example.com/jobs/2",source="Tavily",last_seen=timezone.now(),discovery=True)

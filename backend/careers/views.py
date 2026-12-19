@@ -8,7 +8,9 @@ from django.http import JsonResponse,HttpResponse
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_http_methods
 from django.utils import timezone
-from django.db import IntegrityError,transaction
+from django.db import IntegrityError,DatabaseError,transaction
+import logging
+logger=logging.getLogger(__name__)
 from django.shortcuts import get_object_or_404
 from .models import Profile,Job,SavedJob,Resume,SearchRun,AIUsage
 from .services.matching import match
@@ -80,11 +82,14 @@ def source_status(request):
 @authenticated
 @require_http_methods(["POST"])
 def sync(request):
-    p=get_profile(request.user).data
+    prof=get_profile(request.user); p=prof.data
     if not p.get("role") or not p.get("skills"):return error("Complete your target role and skills first.")
     last=SearchRun.objects.filter(user=request.user).order_by("-created_at").first()
-    if last and timezone.now()-last.created_at<timedelta(seconds=30):return JsonResponse({"statuses":last.statuses,"message":"Recent refresh reused."})
-    return JsonResponse({"statuses":refresh(request.user,p)})
+    if last and last.created_at>=prof.updated_at and timezone.now()-last.created_at<timedelta(seconds=30):return JsonResponse({"statuses":last.statuses,"message":"Recent refresh reused."})
+    try: return JsonResponse({"statuses":refresh(request.user,p)})
+    except DatabaseError:
+        logger.exception("Job refresh database operation failed")
+        return error("Job refresh temporarily busy. Existing matches remain available; retry shortly.",503)
 @authenticated
 @require_http_methods(["GET"])
 def jobs(request):
@@ -93,16 +98,23 @@ def jobs(request):
     qs=Job.objects.filter(last_seen__gte=timezone.now()-timedelta(days=7)) if not saved_only else Job.objects.filter(pk__in=saved)
     if not discoveries and not saved_only:qs=qs.filter(discovery=False)
     if mode:qs=qs.filter(mode__iexact=mode)
-    result=[]
+    result=[]; related=[]; scope="broader" if broad else "strict"
     for j in qs.iterator(chunk_size=500):
         d=job_data(j)
         if q and q not in (j.title+" "+j.company+" "+j.description+" "+j.location).lower():continue
         s=match(d,p)
-        if not saved_only and not broad and (not s["compatible"] or not s["related"] or s["score"]<35):continue
-        result.append({**d,**s,"saved":j.pk in saved})
+        item={**d,**s,"saved":j.pk in saved}
+        if not saved_only:
+            if not s["related"]: continue
+            if not broad and not s["compatible"]: continue
+            if not broad and s["score"]<35:
+                related.append(item); continue
+        result.append(item)
+    if not result and related and not saved_only and not broad:
+        result=related; scope="related"
     result.sort(key=lambda j:(j["score"],j["posted"] or j["last_seen"]),reverse=True)
     page=max(1,int(request.GET.get("page",1))); size=24
-    return JsonResponse({"items":result[(page-1)*size:page*size],"total":len(result),"page":page,"pages":max(1,(len(result)+size-1)//size)})
+    return JsonResponse({"items":result[(page-1)*size:page*size],"total":len(result),"match_scope":scope,"page":page,"pages":max(1,(len(result)+size-1)//size)})
 @authenticated
 @require_http_methods(["POST"])
 def save_job(request,pk):

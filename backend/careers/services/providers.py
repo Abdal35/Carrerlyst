@@ -57,13 +57,29 @@ def query_for(profile):
 def fetch(c,p):
     provider=c["provider"]; source=c["label"]; opts=c.get("options") or {}; key=c.get("key",""); tag,role,loc=query_for(p); out=[]
     if provider=="jobicy":
-        params={"count":75}
-        if tag: params.update(tag=tag,order="match")
-        data=http("https://jobicy.com/api/jobs",params)
-        out=[row(source,x.get("jobTitle"),x.get("companyName"),x.get("jobGeo"),x.get("url"),x.get("jobDescription") or x.get("jobExcerpt"),"Remote",", ".join(x.get("jobType",[]) if isinstance(x.get("jobType"),list) else [str(x.get("jobType",""))]),x.get("pubDate"),raw=x) for x in data.get("jobs",[])]
+        # A single supported keyword, not a combined comma-separated query.
+        raw_jobs=[]; fetched=False
+        try:
+            data=http("https://jobicy.com/api/jobs",{"count":100})
+            raw_jobs.extend(data.get("jobs",[])); fetched=True
+        except Exception: pass
+        if role and len(role)>=3:
+            try:
+                more=http("https://jobicy.com/api/jobs",{"count":100,"tag":role[:50]},timeout=7)
+                raw_jobs.extend(more.get("jobs",[])); fetched=True
+            except Exception: pass
+        if not fetched: raise ValueError("Jobicy feed unavailable")
+        unique={x.get("url"):x for x in raw_jobs if x.get("url")}
+        out=[row(source,x.get("jobTitle"),x.get("companyName"),x.get("jobGeo"),x.get("url"),x.get("jobDescription") or x.get("jobExcerpt"),"Remote",", ".join(x.get("jobType",[]) if isinstance(x.get("jobType"),list) else [str(x.get("jobType",""))]),x.get("pubDate"),raw=x) for x in unique.values()]
     elif provider=="arbeitnow":
         data=http("https://www.arbeitnow.com/api/job-board-api")
-        out=[row(source,x.get("title"),x.get("company_name"),x.get("location"),x.get("url"),x.get("description"),"Remote" if x.get("remote") else "",", ".join(x.get("job_types",[])),x.get("created_at"),raw=x) for x in data.get("data",[])]
+        records=list(data.get("data",[]))
+        if (data.get("links") or {}).get("next"):
+            try:
+                more=http("https://www.arbeitnow.com/api/job-board-api",{"page":2},timeout=7)
+                records.extend(more.get("data",[]))
+            except Exception: pass
+        out=[row(source,x.get("title"),x.get("company_name"),x.get("location"),x.get("url"),x.get("description"),"Remote" if x.get("remote") else "",", ".join(x.get("job_types",[])),x.get("created_at"),raw=x) for x in records]
     elif provider=="jooble":
         if not key: raise ValueError("API key not configured")
         data=http("https://jooble.org/api/"+quote(key,safe=""),data={"keywords":role or tag,"location":loc or "Remote","page":"1","ResultOnPage":70})

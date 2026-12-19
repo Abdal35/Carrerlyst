@@ -19,6 +19,16 @@ class Tests(unittest.TestCase):
             rows=fetch({"provider":"jobicy","label":"Jobicy","options":{}},P)
             self.assertEqual(rows[0]["mode"],"Remote");self.assertEqual(rows[0]["source"],"Jobicy")
         self.assertIsNone(row("Source","Test","Company","Remote","javascript:invalid"))
+    def test_role_alias_and_location(self):
+        j={"title":"Front-end Engineer","description":"React", "location":"Worldwide","mode":"Remote"}
+        self.assertTrue(match(j,P)["related"])
+        self.assertTrue(match(j,P)["compatible"])
+        self.assertFalse(match({**j,"location":"United States"},P)["compatible"])
+    def test_jobicy_bounded_search(self):
+        with patch("careers.services.providers.http",return_value={"jobs":[]}) as call:
+            fetch({"provider":"jobicy","label":"Jobicy","options":{}},{**P,"role":"Frontend Developer "*8})
+            self.assertEqual(call.call_count,2)
+            self.assertLessEqual(len(call.call_args.args[1]["tag"]),50)
     def test_dedupe(self):
         self.assertEqual(fingerprint("Developer","Acme","Remote","https://a.com/1"),fingerprint("developer","ACME","remote","https://b.com/2"))
     def test_pdf_templates_and_pagination(self):

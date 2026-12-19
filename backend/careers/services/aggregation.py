@@ -1,4 +1,5 @@
-import concurrent.futures,hashlib,json
+import concurrent.futures,hashlib,json,threading
+PERSIST_LOCK=threading.Lock()
 from datetime import datetime,timedelta,timezone as tz
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -19,7 +20,7 @@ def refresh(user,profile):
     try:
         for c in sources[:15]:
             query=query_for(profile) if c["provider"] not in ("arbeitnow","greenhouse","lever") else ()
-            k=hashlib.sha256(json.dumps(["metadata-v2",c["provider"],c["label"],query,c["options"]],sort_keys=True).encode()).hexdigest()
+            k=hashlib.sha256(json.dumps(["metadata-v3",c["provider"],c["label"],query,c["options"]],sort_keys=True).encode()).hexdigest()
             cache=FeedCache.objects.filter(key=k).first()
             if cache and now-cache.fetched_at<timedelta(hours=1):
                 jobs.extend((r,cache.fetched_at) for r in cache.rows); statuses.append({"source":c["label"],"status":"cached","count":len(cache.rows),"time":cache.fetched_at.isoformat()})
@@ -29,7 +30,8 @@ def refresh(user,profile):
             try:
                 if f not in done: raise TimeoutError()
                 rows=f.result(); fetched=timezone.now()
-                FeedCache.objects.update_or_create(key=k,defaults={"source":c["label"],"rows":rows,"fetched_at":fetched})
+                with PERSIST_LOCK:
+                    FeedCache.objects.update_or_create(key=k,defaults={"source":c["label"],"rows":rows,"fetched_at":fetched})
                 jobs.extend((r,fetched) for r in rows); statuses.append({"source":c["label"],"status":"live","count":len(rows),"time":fetched.isoformat()})
             except Exception:
                 if cache: jobs.extend((r,cache.fetched_at) for r in cache.rows)
@@ -37,7 +39,7 @@ def refresh(user,profile):
     finally: pool.shutdown(wait=False,cancel_futures=True)
     for r,seen in jobs:
         r=dict(r); pk=r.pop("fingerprint"); r["posted"]=parse_date(r["posted"]); r["last_seen"]=seen
-        with transaction.atomic():
+        with PERSIST_LOCK, transaction.atomic():
             obj=Job.objects.filter(url=r["url"]).first()
             if obj: created=False
             else: obj,created=Job.objects.get_or_create(fingerprint=pk,defaults=r)

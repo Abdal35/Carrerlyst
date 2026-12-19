@@ -1,6 +1,8 @@
 > **Render demo:** https://carrerlyst.onrender.com — free web service. The deployed Blueprint uses temporary SQLite because the workspace already has an active free PostgreSQL instance. Data may reset on restart or redeployment. For persistent production data configure a separate PostgreSQL DATABASE_URL; the downloadable source includes the PostgreSQL and paid production Blueprint examples.
 
-# Carrerlyst 2.1 | AI Career Platform
+# Carrerlyst 2.2 | AI Career Platform
+
+Version 2.2: mobile outside-tap dismissal, automatic refresh after profile changes, broader live feed coverage, improved role matching and clearly labelled related matches. No fabricated vacancies. The free Render demo uses temporary SQLite; PostgreSQL is recommended for permanent accounts.
 A profile-first AI career platform. React + Tailwind CSS, Django with session authentication, PostgreSQL for production (SQLite for local development). This React/Django codebase is independent of the earlier Sites preview. It includes improved job metadata, readable job details and original application links.
 
 ## Product flow
@@ -132,7 +134,7 @@ Official docs: https://render.com/docs/deploy-django · https://render.com/docs/
 
 ### Source bundle
 
-All editable source is now committed directly in frontend/, backend/ and tests/. The original source ZIP is retained as a downloadable archive. The root build script runs the normal application build on Render.
+All editable source is now committed directly in frontend/, backend/ and tests/. The source ZIP contains the current release. The root build script runs the normal application build on Render.
 
 ## Matching and updates
 
