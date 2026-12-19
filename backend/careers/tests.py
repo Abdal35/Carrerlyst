@@ -46,3 +46,36 @@ class WorkspaceTests(TestCase):
         r=self.c.post("/api/profile/import/",{"cv":f})
         self.assertEqual(r.status_code,200);self.assertEqual(r.json()["fields"]["role"],"Frontend Developer")
         self.assertEqual(Profile.objects.get(user=self.user).data["name"],"One")
+
+@override_settings(SECURE_SSL_REDIRECT=False)
+class HardeningTests(TestCase):
+    def test_public_integration_status_no_secrets(self):
+        from .models import Integration
+        from .services.integrations import encrypt
+        Integration.objects.create(provider="openai",label="AI",encrypted_key=encrypt("private-example-key"),enabled=False)
+        response=self.client.get("/api/sources/")
+        self.assertEqual(response.status_code,200)
+        data=response.json()
+        self.assertGreaterEqual(data["active_count"],3)
+        self.assertNotIn("models",data);self.assertNotIn("private-example-key",response.content.decode())
+    def test_rate_window_shared(self):
+        from .services.limits import allow
+        self.assertTrue(allow("test","identity",2,60));self.assertTrue(allow("test","identity",2,60));self.assertFalse(allow("test","identity",2,60))
+        self.assertTrue(allow("test","other",2,60))
+    def test_invalid_null_profile_and_consent(self):
+        u=get_user_model().objects.create_user(username="test2")
+        self.client.force_login(u)
+        res=self.client.put("/api/profile/",{"name":None,"role":"Developer","skills":"Python"},content_type="application/json")
+        self.assertEqual(res.status_code,400)
+        res=self.client.put("/api/profile/",{"name":"User","role":"Developer","skills":"Python","consent":"false"},content_type="application/json")
+        self.assertEqual(res.status_code,200);self.assertFalse(res.json()["consent"])
+    def test_login_rate_limit(self):
+        for i in range(8):
+            self.assertEqual(self.client.post("/api/login/",{"email":"nouser@example.com","password":"wrong"},content_type="application/json").status_code,401)
+        self.assertEqual(self.client.post("/api/login/",{"email":"nouser@example.com","password":"wrong"},content_type="application/json").status_code,429)
+    def test_enabled_missing_key_not_fetched(self):
+        from .models import Integration
+        from .services.integrations import configs
+        with patch.dict("os.environ",{"JSEARCH_API_KEY":""}):
+            Integration.objects.create(provider="jsearch",label="Test JSearch",enabled=True)
+            self.assertNotIn("jsearch",[x["provider"] for x in configs()])

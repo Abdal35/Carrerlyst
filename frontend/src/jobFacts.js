@@ -2,7 +2,7 @@ export function jobDescription(value){
  const entities={amp:'&',lt:'<',gt:'>',quot:'"',apos:"'",nbsp:' ',ndash:'–',mdash:'—',lsquo:'‘',rsquo:'’',ldquo:'“',rdquo:'”',bull:'•',hellip:'…',copy:'©',reg:'®'};
  let text=String(value??'').slice(0,100000);
  for(let i=0;i<3;i++){const decoded=text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi,(whole,key)=>{if(key[0]==='#'){const hex=key[1].toLowerCase()==='x',n=parseInt(key.slice(hex?2:1),hex?16:10);return n>0&&n<=0x10ffff&&!(n>=0xd800&&n<=0xdfff)?String.fromCodePoint(n):whole}return entities[key.toLowerCase()]??whole});if(decoded===text)break;text=decoded}
- return text.replace(/<!--[\s\S]*?-->/g,'').replace(/<(script|style|noscript|template|svg)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,' ').replace(/<li\b[^>]*>/gi,'\n• ').replace(/<br\b[^>]*>/gi,'\n').replace(/<\/(?:p|div|h[1-6]|ul|ol|section|blockquote|tr|article)\s*>/gi,'\n\n').replace(/<\/li\s*>/gi,'').replace(/<\/?[a-z][a-z0-9:-]*(?:\s+[^<>]*?)?\s*\/?>/gi,'').replace(/\r\n?/g,'\n').replace(/[\t\f\v\u00a0 ]+/g,' ').replace(/ *\n */g,'\n').replace(/\n{3,}/g,'\n\n').trim()
+ return text.replace(/<a\b[^<>\n]{0,500}?(?:-{3,})(?:\s+(?:target|rel|class|href)\s*=\s*['"][^'"]*['"]|\s*-{3,})*/gi,'').replace(/<!--[\s\S]*?-->/g,'').replace(/<(script|style|noscript|template|svg)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,' ').replace(/<li\b[^>]*>/gi,'\n• ').replace(/<br\b[^>]*>/gi,'\n').replace(/<\/(?:p|div|h[1-6]|ul|ol|section|blockquote|tr|article)\s*>/gi,'\n\n').replace(/<\/li\s*>/gi,'').replace(/<\/?[a-z][a-z0-9:-]*(?:\s+[^<>]*?)?\s*\/?>/gi,'').replace(/\r\n?/g,'\n').replace(/[\t\f\v\u00a0 ]+/g,' ').replace(/ *\n */g,'\n').replace(/\n{3,}/g,'\n\n').trim()
 }
 
 // Only extract facts actually stated in the listing; never guess from the company name.

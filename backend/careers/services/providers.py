@@ -1,5 +1,6 @@
 """Approved API adapters. No HTML scraping or fabricated jobs."""
 import json,re,html
+from html.parser import HTMLParser
 from urllib.request import Request,urlopen
 from urllib.parse import urlencode,quote,urlsplit
 from urllib.error import HTTPError
@@ -14,17 +15,30 @@ def http(url,params=None,data=None,key=None,timeout=9,headers_extra=None):
         b=resp.read(12*1024*1024+1)
         if len(b)>12*1024*1024: raise ValueError("Response too large")
         return json.loads(b)
+class _Text(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True);self.parts=[];self.hidden=0
+    def handle_starttag(self,tag,attrs):
+        if tag in ("script","style","noscript","svg","template"):self.hidden+=1
+        if not self.hidden and tag in ("li","br"):self.parts.append("\n• " if tag=="li" else "\n")
+    def handle_endtag(self,tag):
+        if tag in ("script","style","noscript","svg","template"):self.hidden=max(0,self.hidden-1)
+        if not self.hidden and tag in ("p","div","section","ul","ol","h1","h2","h3","h4","h5","h6","blockquote","tr"):self.parts.append("\n\n")
+    def handle_data(self,data):
+        if not self.hidden:self.parts.append(data)
+
 def description_text(value):
     text=str(value or "")[:100000]
     for _ in range(3):
         decoded=html.unescape(text)
-        if decoded==text: break
+        if decoded==text:break
         text=decoded
-    text=re.sub(r"<!--.*?-->|<(script|style|noscript|svg|template)\b[^>]*>.*?</\1\s*>"," ",text,flags=re.I|re.S)
-    text=re.sub(r"<li\b[^>]*>","\n• ",text,flags=re.I)
-    text=re.sub(r"<br\b[^>]*>","\n",text,flags=re.I)
-    text=re.sub(r"</(?:h[1-6]|p|ul|ol|div|section)\s*>","\n\n",text,flags=re.I)
-    text=re.sub(r"</?[a-z][^<>]*>","",text,flags=re.I)
+    # Broken/redacted anchor markup occasionally arrives without a closing >.
+    text=re.sub(r"<a\b[^<>\n]{0,500}?(?:-{3,})(?:\s+(?:target|rel|class|href)\s*=\s*['\"][^'\"]*['\"]|\s*-{3,})*", "", text,flags=re.I)
+    parser=_Text()
+    try:parser.feed(text);parser.close();text="".join(parser.parts)
+    except (ValueError,AssertionError):text=re.sub(r"</?[a-z][^<>]*>","",text,flags=re.I)
+    text=re.sub(r"</?[a-z]\b(?:[^<>\n]{0,160})?(?=\n|$)", "", text, flags=re.I) if text.rstrip().endswith("<a") else text
     text=re.sub(r"[^\S\n]+"," ",text)
     return re.sub(r"\n{3,}","\n\n",re.sub(r" *\n *","\n",text)).strip()
 def safe_url(value):
@@ -81,6 +95,11 @@ def fetch(c,p):
                 records.extend(more.get("data",[]))
             except Exception: pass
         out=[row(source,x.get("title"),x.get("company_name"),x.get("location"),x.get("url"),x.get("description"),"Remote" if x.get("remote") else "",", ".join(x.get("job_types",[])),x.get("created_at"),raw=x) for x in records]
+    elif provider=="remotive":
+        data=http("https://remotive.com/api/remote-jobs",timeout=12)
+        records=data.get("jobs")
+        if not isinstance(records,list): raise ValueError("Unexpected Remotive response")
+        out=[row("Remotive",x.get("title"),x.get("company_name"),x.get("candidate_required_location"),x.get("url"),x.get("description"),"Remote",str(x.get("job_type") or "").replace("_","-").title(),x.get("publication_date"),raw=x) for x in records if isinstance(x,dict) and safe_url(x.get("url")) and urlsplit(x["url"]).hostname=="remotive.com"]
     elif provider=="jsearch":
         from .jsearch import fetch_jsearch
         out=fetch_jsearch(c,p,http,row,safe_url,clean,skills)

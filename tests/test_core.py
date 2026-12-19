@@ -78,3 +78,19 @@ class UpgradeTests(unittest.TestCase):
             rows=fetch({"provider":"jsearch","label":"JSearch","key":"mock","options":{"country":"pk","pages":2}},P)
             self.assertEqual(len(rows),1);self.assertIn("LinkedIn",rows[0]["sources"]);self.assertIn("Indeed",rows[0]["sources"])
             self.assertEqual(rows[0]["metadata"]["applyUrl"],"https://example.com/jobs/123");self.assertEqual(m.call_count,3)
+
+class HardeningTests(unittest.TestCase):
+    def test_description_redacted_anchor(self):
+        from careers.services.providers import description_text
+        text=description_text('Apply <a class="link" ----- target="_blank" ----- ----- via our website. <script>alert(1)</script><p>Next section</p>')
+        self.assertNotIn('<a',text);self.assertNotIn('target=',text);self.assertNotIn('alert(1)',text)
+        self.assertIn('via our website',text);self.assertIn('Next section',text)
+    def test_remotive_attribution(self):
+        data={"jobs":[{"title":"Python Developer","company_name":"Real Company","candidate_required_location":"Worldwide","url":"https://remotive.com/remote-jobs/software-dev/python-1","description":"<p>Python</p>","job_type":"full_time","publication_date":"2026-12-18T10:00:00","salary":"$50k","category":"Software Development"},{"title":"Invalid","url":"https://example.com/fake"}]}
+        with patch("careers.services.providers.http",return_value=data) as m:
+            rows=fetch({"provider":"remotive","label":"Remotive","options":{}},P)
+            self.assertEqual(len(rows),1);self.assertEqual(rows[0]["source"],"Remotive");self.assertEqual(rows[0]["employment"],"Full-Time")
+            self.assertEqual(m.call_count,1)
+    def test_false_string_does_not_approve(self):
+        from careers.services.resumes import sanitized_resume
+        self.assertFalse(sanitized_resume({"approved":"false"},base_resume(P))["approved"])

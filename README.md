@@ -1,9 +1,17 @@
-# Carrerlyst 2.3 | AI Career Platform
+# Carrerlyst 2.4 | AI Career Platform
 
 Version 2.2: mobile outside-tap dismissal, automatic refresh after profile changes, broader live feed coverage, improved role matching and clearly labelled related matches. No fabricated vacancies. The free Render demo uses temporary SQLite; PostgreSQL is recommended for permanent accounts.
 A profile-first AI career platform. React + Tailwind CSS, Django with session authentication, PostgreSQL for production (SQLite for local development). This React/Django codebase is independent of the earlier Sites preview. It includes improved job metadata, readable job details and original application links.
 
 **Live demo:** https://carrerlyst.onrender.com/ (free Render SQLite, temporary data). The free PostgreSQL alternative is `render.postgres.free.yaml`. For permanent production data use PostgreSQL.
+
+## Version 2.4 — backend hardening and integration transparency
+
+- Database-backed refresh and request limits shared by web workers; per-provider query cache prevents repeated concurrent upstream requests. Login, registration and CV uploads have bounded attempts.
+- Remotive public remote jobs feed, with original Remotive attribution/link, shared six-hour refresh and no sign-in wall for job listings. Public listings may be delayed by 24 hours; see https://remotive.com/remote-jobs/api and https://github.com/remotive-com/remote-jobs-api. Disable the integration if your usage does not comply with provider terms.
+- Public and signed-in source readiness indicators show configured/disabled/setup required; no keys are exposed. Admin may set API credentials, model names and provider options. Existing provider keys must be provisioned by their owners; no substitute credentials or sample jobs are generated.
+- Improved parsing of malformed listing HTML, SQL paging for anonymous/unfiltered jobs, explicit Boolean approval/consent, atomic registration, database health check, and safer error responses.
+- Free Render filesystem remains temporary; no paid resources created. Daily production cron requires persistent PostgreSQL and an active scheduled service. Expiry without a publisher deadline is a freshness estimate, not proof the job remains open.
 
 ## Version 2.3 — job lifecycle and CV import
 
@@ -18,7 +26,7 @@ A profile-first AI career platform. React + Tailwind CSS, Django with session au
 1. Obtain a JSearch key at https://www.openwebninja.com/api/jsearch (confirm your plan permits storage and republication before enabling).
 2. Django Admin → Integrations → Jsearch → enable and enter the private API key.
 3. Options: `{"country":"pk","pages":2,"publisher_search":true,"default_location":"Pakistan"}`. Each search page consumes a credit, and each refresh can issue up to three queries. Pages are capped at five per query; adjust for budget.
-4. Save, open the dashboard and refresh after completing the profile; then use the LinkedIn/Indeed source filter. Results are only shown if returned by the provider. Guest refresh only checks free shared feeds.
+4. Save, open the dashboard and refresh after completing the profile; then use the LinkedIn/Indeed source filter. Results are only shown if returned by the provider. Guest refresh checks approved free shared feeds: Arbeitnow, Jobicy and Remotive.
 5. Optional recurring production task: `python manage.py recheck_jobs --limit 20` (each rechecked ID can consume a credit). A successful details response that omits an ID can indicate closure; failures do not mark jobs closed. Unknown closing dates remain uncertain. The paid Render cron example runs it daily.
 
 Documentation: https://www.openwebninja.com/api/jsearch/docs and https://www.openwebninja.com/help/api/jsearch.

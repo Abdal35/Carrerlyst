@@ -45,7 +45,7 @@ def fetch_jsearch(c,p,http,row,safe_url,clean,skills):
         for op in x.get("apply_options") or []:
             if not isinstance(op,dict):continue
             u=safe_url(op.get("apply_link")); label=publisher(u)
-            if u:links.append({"publisher":label or clean(op.get("publisher","Employer"))[:80],"url":u,"direct":op.get("is_direct") is True})
+            if u:links.append({"publisher":label or ("Employer" if clean(op.get("publisher","")).lower() in ("linkedin","indeed") else clean(op.get("publisher","Employer"))[:80]),"url":u,"direct":op.get("is_direct") is True})
         primary=safe_url(x.get("job_apply_link"))
         if primary and primary not in [a["url"] for a in links]: links.append({"publisher":publisher(primary) or "Source", "url":primary,"direct":x.get("job_apply_is_direct") is True})
         if not links:continue

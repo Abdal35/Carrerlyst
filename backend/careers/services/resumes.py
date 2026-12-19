@@ -92,7 +92,7 @@ def sanitized_resume(data,original):
     result["photo"]=validate_photo(data.get("photo",original.get("photo"))); result["template"]=data.get("template") if data.get("template") in TEMPLATES else original.get("template","executive")
     accent=data.get("accent",""); result["accent"]=accent if re.fullmatch(r"#[0-9A-Fa-f]{6}",str(accent)) else ""
     result["sections"]={k:plain(data.get("sections",{}).get(k,original.get("sections",{}).get(k,""))) for k in FIELDS}
-    result["approved"]=bool(data.get("approved",False)); return result
+    result["approved"]=data.get("approved") is True; return result
 def lines(text,width,font,size):
     for para in str(text or "").splitlines():
         line=""

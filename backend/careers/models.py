@@ -43,7 +43,7 @@ class SearchRun(models.Model):
     statuses=models.JSONField(default=list)
     created_at=models.DateTimeField(auto_now_add=True)
 class Integration(models.Model):
-    PROVIDERS=[(x,x.title()) for x in ("openai","groq","gemini","tavily","jooble","adzuna","greenhouse","lever","jobicy","arbeitnow","jsearch")]
+    PROVIDERS=[(x,x.title()) for x in ("openai","groq","gemini","tavily","jooble","adzuna","greenhouse","lever","jobicy","arbeitnow","jsearch","remotive")]
     provider=models.CharField(max_length=30,choices=PROVIDERS)
     label=models.CharField(max_length=100)
     model_name=models.CharField(max_length=150,blank=True,help_text="AI model ID; leave blank for job providers")
@@ -57,3 +57,8 @@ class Integration(models.Model):
 class AIUsage(models.Model):
     user=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.CASCADE)
     created_at=models.DateTimeField(auto_now_add=True,db_index=True)
+
+class RequestWindow(models.Model):
+    key=models.CharField(max_length=64,primary_key=True)
+    expires_at=models.DateTimeField(db_index=True)
+    count=models.PositiveIntegerField(default=0)
