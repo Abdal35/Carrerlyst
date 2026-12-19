@@ -1,0 +1,47 @@
+databases:
+  - name: carrerlyst-db
+    databaseName: carrerlyst
+    user: carrerlyst
+    plan: basic-256mb
+services:
+  - type: web
+    name: carrerlyst
+    runtime: python
+    plan: starter
+    buildCommand: bash build.sh
+    startCommand: cd backend && gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 150
+    healthCheckPath: /healthz/
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: carrerlyst-db
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DEBUG
+        value: "0"
+      - key: PYTHON_VERSION
+        value: "3.12.10"
+      - key: NODE_VERSION
+        value: "22.16.0"
+  - type: cron
+    name: carrerlyst-daily-jobs
+    runtime: python
+    plan: starter
+    schedule: "0 2 * * *"
+    buildCommand: pip install -r requirements.txt
+    startCommand: cd backend && python manage.py refresh_jobs
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: carrerlyst-db
+          property: connectionString
+      - key: SECRET_KEY
+        fromService:
+          name: carrerlyst
+          type: web
+          envVarKey: SECRET_KEY
+      - key: DEBUG
+        value: "0"
+      - key: PYTHON_VERSION
+        value: "3.12.10"

@@ -1,0 +1,26 @@
+databases:
+  - name: carrerlyst-db
+    databaseName: carrerlyst
+    user: carrerlyst
+    plan: free
+services:
+  - type: web
+    name: carrerlyst
+    runtime: python
+    plan: free
+    buildCommand: bash build.sh
+    startCommand: cd backend && gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 150
+    healthCheckPath: /healthz/
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: carrerlyst-db
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DEBUG
+        value: "0"
+      - key: PYTHON_VERSION
+        value: "3.12.10"
+      - key: NODE_VERSION
+        value: "22.16.0"
